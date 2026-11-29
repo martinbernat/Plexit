@@ -71,7 +71,6 @@ module Plexit {
 				// A child browse menu can persist a selection from a different
 				// native view context. Always read the latest persisted selection.
 				PlaylistStore.reload();
-				var songs = 0;
 				var changes = false;
 				var selections = 0;
 				var ids = PlaylistStore.getIds();
@@ -79,7 +78,6 @@ module Plexit {
 					var playlist = new IPlaylist(ids[idx]);
                     if (playlist.local() && !sources.isEnabled(playlist.id())) { continue; }
 					if (playlist.local() && !playlist.synced()) {
-						songs += playlist.count();
 						selections += 1;
 						changes = true;
 					} else if (!playlist.local() && playlist.linked()) {
@@ -87,18 +85,17 @@ module Plexit {
 					}
 				}
 
-				// Before playlist metadata is fetched, playlist.count() is the best
-				// estimate. During/after a partial sync, the todo store is exact.
+				// Count actual pending downloads only. An unsynced selection may
+				// already have all its audio cached (e.g. after cancellation).
+				// Before metadata arrives, show selections rather than guessing
+				// downloads from full playlist sizes, which can also overlap.
                 var todoIds = SongStore.getTodos();
                 var todoSongs = 0;
                 for (var todoIdx = 0; todoIdx < todoIds.size(); todoIdx += 1) {
                     if (sources.isEnabled(todoIds[todoIdx])) { todoSongs += 1; }
                 }
-				if (todoSongs > songs) {
-					songs = todoSongs;
-				}
-				if (songs > 0) {
-					return Plexit.I18n.songsWaiting(songs);
+				if (todoSongs > 0) {
+					return Plexit.I18n.songsWaiting(todoSongs);
 				}
 				if (selections > 0) {
 					return Plexit.I18n.selectionsWaiting(selections);
