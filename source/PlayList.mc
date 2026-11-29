@@ -125,6 +125,14 @@ class Playlist {
 class IPlaylist extends Playlist {
 	
 	// storage access
+	private var d_updateMissing = null;
+	private var d_updateFinal = true;
+	private var d_updateSongs = null;
+	private var d_updateOld = null;
+	private var d_updateOrder = null;
+	private var d_updateIndex = 0;
+	private var d_updateTime = 0;
+	private var d_updateConsume = false;
 	private var d_stored = false;		// true if playlist metadata is in storage
 
 	function initialize(id) {
@@ -331,93 +339,95 @@ class IPlaylist extends Playlist {
 		d_stored = true;
 	}
 	
-	// updates song list, returns array of song ids that are not yet locally available
+	// Synchronous compatibility path for small callers/tests.
 	function update(songs) {
+		beginUpdate(songs, false);
+		d_updateMissing = [];
+		var missing = d_updateMissing;
+		var result = 0;
+		while (result == 0) { result = updateBatch(); }
+		return result == 1 ? missing : null;
+	}
+
+	function beginUpdate(songs, consume) {
+		d_updateMissing = null;
+		d_updateFinal = true;
+		d_updateSongs = songs;
+		d_updateOld = d_songs.slice(0, null);
+		d_updateOrder = [];
+		d_updateIndex = 0;
+		d_updateTime = 0;
+		d_updateConsume = consume;
+	}
+
+	function setUpdatePage(songs, last) {
+		d_updateSongs = songs;
+		d_updateIndex = 0;
+		d_updateFinal = last;
+	}
+
+	function clearUpdate() {
+		d_updateMissing = null;
+		d_updateSongs = null;
+		d_updateOld = null;
+		d_updateOrder = null;
+	}
+
+	// -1: storage failure, 0: more batch work, 1: complete, 2: next page.
+	// Bound both CPU time and pending storage to ten items per callback.
+	function updateBatch() {
 		beginStoreBatch();
-
-		// keep track of current songs
-		var songs_now = new [d_songs.size()];
-		for (var idx = 0; idx < songs_now.size(); ++idx) {
-			songs_now[idx] = d_songs[idx];
-		}
-
-		// keep track of newly added songs
-		var songs_new = [];
-
-		// keep track of order of remote playlist
-		var songs_ord = [];
-		
-		// calculate time of the new playlist
-		var time = 0;
-		
-		// find remote additions
-		for (var idx = 0; idx < songs.size(); ++idx) {
-			
-			var id = songs[idx].id();
-			if (id == null) {
-				continue;
-			}
-
-			// add it to the new song ids (order preserved)
-			songs_ord.add(id);
-			
-			// update information of the song
-			var isong = new ISong(id);
-			isong.updateMeta(songs[idx]);		// update and save song details
-			
-			// add to the time total
-			time += isong.time();
-			
-			// add to tosync list if linked, but not downloaded
-			if (linked() && (isong.refId() == null)) {
-				songs_new.add(id);
-			}
-			
-			// if remove returns true, it was already on the old list, so nothing to do
-			if (songs_now.remove(id)) {
-				// An interrupted sync can leave a listed song unreferenced; it is
-				// then deleted and the playlist never completes. Restore the
-				// reference so the song is downloaded again.
-				if (linked() && (isong.refCount() <= 0)) {
-					isong.incRefCount();
+		var processed = 0;
+		while ((d_updateIndex < d_updateSongs.size()) && (processed < 10)) {
+			var remote = d_updateSongs[d_updateIndex];
+			var songId = remote.id();
+			if (songId != null) {
+				var song = new ISong(songId);
+				song.updateMeta(remote);
+				if ((d_updateMissing != null) && linked() && (song.refId() == null)) {
+					d_updateMissing.add(songId);
 				}
-				continue;
+				d_updateTime += song.time();
+				d_updateOrder.add(songId);
+				var existed = d_updateOld.remove(songId);
+				if (!existed) { addSong(songId); }
+				if (linked() && (!existed || (song.refCount() <= 0))) {
+					song.incRefCount();
+				}
 			}
-			
-			// add it to the playlist
-			addSong(id);
-			
-			// if linked, increment reference count of the song
-			if (linked()) {
-				isong.incRefCount();
-			}
-			
+			// The provider's completed array is shared; release processed metadata.
+			if (d_updateConsume) { d_updateSongs[d_updateIndex] = null; }
+			d_updateIndex += 1;
+			processed += 1;
 		}
-		setTime(time);
-		
-		// find extra's on playlist
-		for (var idx = 0; idx < songs_now.size(); ++idx) {
-			var id = songs_now[idx];
-			var isong = new ISong(id);
-			
-			// if linked, decrement reference count of the song
-			if (linked()) {
-				isong.decRefCount();
-			}
-			
-			// remove from playlist
-			removeSong(id);
+		while (d_updateFinal && (d_updateIndex == d_updateSongs.size())
+			&& (d_updateOld.size() > 0) && (processed < 10)) {
+			var removedId = d_updateOld[0];
+			var removed = new ISong(removedId);
+			if (linked()) { removed.decRefCount(); }
+			removeSong(removedId);
+			d_updateOld.remove(removedId);
+			processed += 1;
 		}
-
-		// order of songs should be copied from server
-		d_songs = songs_ord;
-		// Some Plex album responses omit leafCount. The synchronized song list is
-		// authoritative and prevents a downloaded one-track album showing as 0.
-		setCount(d_songs.size());
-
-		endStoreBatch();
-		save();
-		return songs_new;
+		var success = endStoreBatch();
+		// Persist membership with each successful batch so a cancelled sync
+		// does not increment references again for already committed additions.
+		if (success) { success = save(); }
+		if (!success) {
+			Plexit.Utils.log("Playlist metadata write failed: id=" + id()
+				+ ", free memory=" + Toybox.System.getSystemStats().freeMemory);
+		}
+		if (!success) { clearUpdate(); return -1; }
+		if ((d_updateIndex < d_updateSongs.size()) || (d_updateFinal && (d_updateOld.size() > 0))) {
+			return 0;
+		}
+		if (!d_updateFinal) { d_updateSongs = null; return 2; }
+		d_songs = d_updateOrder;
+		d_time = d_updateTime;
+		d_songCount = d_songs.size();
+		success = save();
+		clearUpdate();
+		return success ? 1 : -1;
 	}
 
 	function beginStoreBatch() {
@@ -426,8 +436,8 @@ class IPlaylist extends Playlist {
 	}
 
 	function endStoreBatch() {
-		SongStore.endBatch();
-		ArtworkStore.endBatch();
+		var success = SongStore.endBatch();
+		return ArtworkStore.endBatch() && success;
 	}
 	
 	// saves the playlist

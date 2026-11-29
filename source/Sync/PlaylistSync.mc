@@ -1,6 +1,9 @@
 class PlaylistSync extends Deferrable {
 
 	private var d_provider = null;
+	private var d_updateTimer = null;
+	private var d_streamingUpdate = false;
+	private var d_receivedSongs = 0;
 	private var d_iplaylist;	
 	
 	private var d_failed = false;	// true if anything failed
@@ -64,6 +67,7 @@ class PlaylistSync extends Deferrable {
 		// if desired locally and available remotely, make request for updating songs
     	if (d_iplaylist.remote()) {
     		d_iplaylist.link();
+			d_provider.setSongPageCallback(method(:onSongPage));
     		d_provider.getPlaylistSongs(d_iplaylist.id(), method(:onGetPlaylistSongs));
     		return;
     	}
@@ -87,9 +91,62 @@ class PlaylistSync extends Deferrable {
 		}
 
 		// update the playlist with remote songs
-    	d_iplaylist.update(songs);			// returns new remote songs, not used
-		d_iplaylist.setMetadataSynced(!d_failed);	// not failed = successful sync
-		Deferrable.complete();				// set sync complete
+		Plexit.Utils.log("Playlist metadata update starting: id=" + playlistId
+			+ ", songs=" + songs.size()
+			+ ", free memory=" + Toybox.System.getSystemStats().freeMemory);
+		d_iplaylist.beginUpdate(songs, true);
+		scheduleUpdate();
+	}
+
+	function onSongPage(songs, last) {
+		if (!isActive()) { return; }
+		if (!d_streamingUpdate) {
+			d_iplaylist.beginUpdate([], true);
+			d_streamingUpdate = true;
+		}
+		d_receivedSongs += songs.size();
+		if (last && (d_receivedSongs == 0) && (d_iplaylist.count() > 0)) {
+			onError(new Plexit.ApiError(Plexit.ApiError.BADRESPONSE));
+			return;
+		}
+		if (last || ((d_receivedSongs % 50) == 0)) {
+		Plexit.Utils.log("Playlist page ready: id=" + d_iplaylist.id()
+			+ ", received total=" + d_receivedSongs + ", last=" + last
+			+ ", free memory=" + Toybox.System.getSystemStats().freeMemory);
+		}
+		d_iplaylist.setUpdatePage(songs, last);
+		scheduleUpdate();
+	}
+
+	function scheduleUpdate() {
+		d_updateTimer = new Toybox.Timer.Timer();
+		d_updateTimer.start(method(:updateNextBatch), 50, false);
+	}
+
+	function requestNextPage() {
+		d_updateTimer = null;
+		if (!isActive()) { d_iplaylist.clearUpdate(); return; }
+		d_provider.nextSongsPage();
+	}
+
+	function updateNextBatch() {
+		d_updateTimer = null;
+		if (!isActive()) { d_iplaylist.clearUpdate(); return; }
+		var result = d_iplaylist.updateBatch();
+		if (result == 0) { scheduleUpdate(); return; }
+		if (result == 2) {
+			d_updateTimer = new Toybox.Timer.Timer();
+			d_updateTimer.start(method(:requestNextPage), 50, false);
+			return;
+		}
+		if (result < 0) {
+			Plexit.Utils.log("Playlist metadata storage write failed: " + d_iplaylist.id());
+			onError(new Plexit.ApiError(Plexit.ApiError.BADRESPONSE));
+			return;
+		}
+		onProgress(100);
+		d_iplaylist.setMetadataSynced(!d_failed);
+		Deferrable.complete();
 	}
 
 	// handle callback on intermediate progress
@@ -100,6 +157,7 @@ class PlaylistSync extends Deferrable {
     
     function onError(error) {
         if (!isActive()) { return; }
+		d_iplaylist.clearUpdate();
         if ((error instanceof Plexit.GarminSdkError)
             && ((error.respCode() == Toybox.Communications.REQUEST_CANCELLED)
                 || (error.respCode() == Toybox.Communications.BLE_REQUEST_CANCELLED))) {

@@ -56,8 +56,9 @@ class Store {
 		if (!d_dirty) {
 			return true;
 		}
-		d_dirty = false;
-		return update();
+		var success = update();
+		d_dirty = !success;
+		return success;
 	}
 
 	function update() {

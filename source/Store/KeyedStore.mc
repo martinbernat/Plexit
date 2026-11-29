@@ -78,7 +78,7 @@ class KeyedStore {
 	// An item is saved several times while a playlist updates its songs;
 	// keep the latest value and write each item once.
 	function defer() {
-		d_pending = {};
+		if (d_pending == null) { d_pending = {}; }
 		d_ids.defer();
 	}
 
@@ -87,10 +87,13 @@ class KeyedStore {
 		if (d_pending != null) {
 			var keys = d_pending.keys();
 			for (var idx = 0; idx < keys.size(); ++idx) {
-				success = write(keys[idx], d_pending[keys[idx]]) && success;
+				if (write(keys[idx], d_pending[keys[idx]])) {
+					d_pending.remove(keys[idx]);
+				} else { success = false; }
 			}
-			d_pending = null;
+			if (success) { d_pending = null; }
 		}
+		if (!success) { return false; }
 		return d_ids.flush() && success;
 	}
 
