@@ -11,7 +11,10 @@ class MultiServerTestState {
         Storage.PLEX_SERVER_TOKEN, Storage.PLEX_SERVER_URLS, Storage.PLEX_ARTWORK_URL,
         Storage.PLEX_CUSTOM_SERVER_URL, Storage.PLAYLISTS, Storage.SONGS, Storage.PLEX_ACCOUNT_TOKEN];
     private var d_values = [];
+    private var d_playlistStore;
     function initialize() {
+        d_playlistStore = PlaylistStore.d_store;
+        PlaylistStore.d_store = new PlaylistRecordProbe();
         for (var i = 0; i < d_keys.size(); i += 1) {
             d_values.add(Application.Storage.getValue(d_keys[i]));
         }
@@ -21,6 +24,7 @@ class MultiServerTestState {
         Application.Storage.setValue(Storage.PLEX_CUSTOM_SERVER_URL, null);
     }
     function restore() {
+        PlaylistStore.d_store = d_playlistStore;
         for (var i = 0; i < d_keys.size(); i += 1) {
             if (d_values[i] == null) { Application.Storage.deleteValue(d_keys[i]); }
             else { Application.Storage.setValue(d_keys[i], d_values[i]); }
@@ -199,7 +203,7 @@ function offlinePlaylistKeepsDownloadedSongReferences(logger) {
         var stored = {};
         stored.put(id, { "id" => id, "name" => "Offline album", "songs" => [song],
             "songCount" => 1, "local" => true, "linked" => true, "remote" => true, "synced" => true });
-        Application.Storage.setValue(Storage.PLAYLISTS, stored);
+        PlaylistStore.save(new Playlist(stored[id]));
         PlaylistStore.reload();
         var probe = new MultiServerSyncProbe();
         var task = new PlaylistSync(id, probe.method(:progress), probe.method(:done), probe.method(:fail));

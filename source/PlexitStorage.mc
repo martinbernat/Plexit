@@ -56,11 +56,15 @@ module Plexit {
 			SONG_IDS,		// array of song ids stored under SONG_PREFIX
 			SONG_PREFIX,	// starting code for the storage key of each song
 
+			PLAYLIST_IDS,
+			PLAYLIST_PREFIX,
+
 			VERSION = 200,	// version string of store
 		}
 
 		function check() {
 			SongStore.migrate();
+			PlaylistStore.migrate();
 
 			var current = new PlexitVersion(null);
 			
