@@ -24,6 +24,7 @@ class PlexProvider {
 	private var d_mediaKey;			// Plex Part key used for direct downloads
 	private var d_trackSeconds = 0;
 	private var d_directStream = false;	// retry a failed direct MP3 download through Plex transcoding
+	private var d_songPageCallback = null;
 	private var d_response;				// construct full response
 	private var d_collectionType = null;
 	private var d_sectionIds = [];
@@ -530,6 +531,10 @@ class PlexProvider {
 	 * 
 	 * returns an array of songs on the playlist with id
 	 */
+	// Optional backpressure: the caller resumes only after persisting this page.
+	function setSongPageCallback(callback) { d_songPageCallback = callback; }
+	function nextSongsPage() { do_(); }
+
 	function getPlaylistSongs(id, callback) {
 		d_callback = callback;
 
@@ -560,6 +565,7 @@ class PlexProvider {
 	function on_do_playlist_songs(response) {
         if (!PlexSyncSession.valid(d_syncSession)) { return; }
 
+
 		// get the array of songs on the playlist
 		if (response instanceof Lang.Dictionary) {
 			var tracks = response["Metadata"];
@@ -575,6 +581,16 @@ class PlexProvider {
 		}
 
 		appendSongs(response, false);
+
+		if (d_songPageCallback != null) {
+			var last = (response.size() < d_limit) || ((d_offset + response.size()) >= d_count);
+			var page = d_response;
+			d_response = [];
+			if (last) { d_action = null; }
+			else { d_offset += response.size(); }
+			d_songPageCallback.invoke(page, last);
+			return;
+		}
 		checkDone(response);
 	}
 
@@ -993,7 +1009,9 @@ class PlexProvider {
 			&& (d_limit > 1)) {
 			
 			d_limit = (d_limit / 2).toNumber();		// half the response
-			Plexit.Utils.log("Plex response too large; retrying with page size " + d_limit);
+			Plexit.Utils.log("Plex response too large; retrying with page size " + d_limit
+				+ ", code=" + error.respCode() + ", offset=" + d_offset
+				+ ", free memory=" + Toybox.System.getSystemStats().freeMemory);
 			do_();									// retry the request
 			return;
 		}

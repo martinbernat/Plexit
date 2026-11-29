@@ -154,7 +154,7 @@ function loginCancelsBeforeFallbackAndLabelsAddressGroups(logger) {
     login.onServersDiscovered(200, resources, "test-token");
     var localLabel = Plexit.I18n.text(Rez.Strings.TryLocalAddress, [1, 1]);
     var local = (login.sent.size() == 1) && (login.text.find(localLabel) == 0);
-    login.now = 2000;
+    login.now = 6000;
     login.updateProbeCountdown();
     var waited = (login.cancellations == 1) && (login.sent.size() == 1);
     login.continueProbe();
@@ -175,9 +175,9 @@ function missingCancellationCallbackStopsInsteadOfOverlapping(logger) {
     login.onShow();
     login.onServersDiscovered(200, resources, "test-token");
     login.acknowledgeCancel = false;
-    login.now = 2000;
+    login.now = 6000;
     login.updateProbeCountdown();
-    login.now = 7000;
+    login.now = 11000;
     login.updateProbeCountdown();
     var ok = (login.sent.size() == 1) && (login.errors == 1) && (login.cancellations == 1);
     login.onHide();

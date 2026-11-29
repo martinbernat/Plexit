@@ -512,7 +512,7 @@ class PlexLoginView extends TextView {
         d_probeAttempt += 1;
         d_probeLabel = probeAddressLabel();
         var local = PlexServers.isLocalConnection(PlexServers.get(d_candidate["serverId"]), d_candidate["uri"]);
-        d_probeDeadline = connectionClock() + (local ? 2000 : 8000);
+        d_probeDeadline = connectionClock() + (local ? 6000 : 10000);
         d_probeCancelled = false;
         d_probeTimer = new Timer.Timer();
         d_probeTimer.start(method(:updateProbeCountdown), 1000, true);
